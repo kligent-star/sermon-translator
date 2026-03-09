@@ -1,0 +1,161 @@
+<!DOCTYPE html>
+<html lang="ko">
+<head>
+  <meta charset="UTF-8">
+  <title>Audio Translator Fast Read Speed V2</title>
+  <style>
+    body { font-family: Arial, sans-serif; background:#f4f4f4; margin:0; padding:30px; }
+    .wrap { max-width: 1080px; margin:0 auto; background:#fff; padding:30px; border-radius:14px; box-shadow: 0 4px 16px rgba(0,0,0,0.08); }
+    h1 { margin-top:0; }
+    .muted { color:#666; font-size:14px; }
+    .tabs { display:flex; gap:10px; margin:18px 0; flex-wrap: wrap; }
+    .tabbtn { padding:10px 14px; border:1px solid #ccc; background:#fafafa; cursor:pointer; border-radius:8px; }
+    .tabbtn.active { background:#e8f0ff; border-color:#9db8ff; }
+    .panel { display:none; }
+    .panel.active { display:block; }
+    .row { margin-bottom:14px; }
+    label { display:block; margin-bottom:6px; font-weight:bold; }
+    input[type="text"], input[type="url"], input[type="file"], textarea, select { width:100%; box-sizing:border-box; padding:10px; }
+    textarea { height:220px; }
+    button { padding:12px 20px; font-size:16px; cursor:pointer; }
+    .status { margin:14px 0; padding:12px; background:#eef6ff; border-radius:8px; white-space:pre-wrap; }
+    .job { border:1px solid #ddd; padding:16px; border-radius:10px; margin-top:16px; }
+    .downloads a { display:inline-block; margin-right:12px; margin-top:10px; }
+    .grid { display:grid; grid-template-columns:1fr 1fr 1fr; gap:14px; }
+  </style>
+</head>
+<body>
+  <div class="wrap">
+    <h1>AI Audio Translator Fast Read Speed V2</h1>
+    <p class="muted">안정적으로 전체 번역되던 fastread 기준에서 속도만 올린 버전입니다. 병렬 전사 + 긴 번역문 자동 분할.</p>
+
+    <div class="grid">
+      <div class="row">
+        <label for="src">원본 언어</label>
+        <input type="text" id="src" value="auto">
+      </div>
+      <div class="row">
+        <label for="tgt">번역 언어</label>
+        <input type="text" id="tgt" value="Korean">
+      </div>
+      <div class="row">
+        <label for="mode">처리 모드</label>
+        <select id="mode">
+          <option value="fast" selected>빠른 번역 보기</option>
+          <option value="channel">채널용 번역 + SRT</option>
+        </select>
+      </div>
+    </div>
+
+    <div class="tabs">
+      <button class="tabbtn active" onclick="showTab('files', this)">파일/폴더 업로드</button>
+      <button class="tabbtn" onclick="showTab('youtube', this)">유튜브 링크</button>
+    </div>
+
+    <div id="files" class="panel active">
+      <div class="row">
+        <label for="filesInput">음성 파일 여러 개 선택</label>
+        <input type="file" id="filesInput" multiple>
+      </div>
+      <button onclick="uploadFiles()">실행</button>
+    </div>
+
+    <div id="youtube" class="panel">
+      <div class="row">
+        <label for="youtubeUrl">유튜브 URL</label>
+        <input type="url" id="youtubeUrl" placeholder="https://www.youtube.com/watch?v=...">
+      </div>
+      <button onclick="uploadYoutube()">실행</button>
+    </div>
+
+    <div id="status" class="status">대기 중</div>
+    <div id="results"></div>
+  </div>
+
+<script>
+function showTab(id, btn) {
+  document.querySelectorAll('.panel').forEach(p => p.classList.remove('active'));
+  document.querySelectorAll('.tabbtn').forEach(b => b.classList.remove('active'));
+  document.getElementById(id).classList.add('active');
+  btn.classList.add('active');
+}
+function escapeHtml(text) {
+  return text.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;");
+}
+function renderJob(job) {
+  let links = `
+    <a href="${job.downloads.transcript_txt}" target="_blank">원문 TXT 다운로드</a>
+    <a href="${job.downloads.translation_txt}" target="_blank">번역 TXT 다운로드</a>
+    <a href="${job.downloads.json}" target="_blank">JSON 다운로드</a>
+  `;
+  if (job.downloads.transcript_srt) {
+    links += `
+      <a href="${job.downloads.transcript_srt}" target="_blank">원문 SRT 다운로드</a>
+      <a href="${job.downloads.translation_srt}" target="_blank">번역 SRT 다운로드</a>
+    `;
+  }
+  return `
+    <div class="job">
+      <h3>${job.filename}</h3>
+      <div><strong>분할 개수:</strong> ${job.chunk_count}</div>
+      <h4>Transcript</h4>
+      <textarea>${escapeHtml(job.transcript || '')}</textarea>
+      <h4>Translation</h4>
+      <textarea>${escapeHtml(job.translation || '')}</textarea>
+      <div class="downloads">${links}</div>
+    </div>
+  `;
+}
+async function uploadFiles() {
+  const files = document.getElementById("filesInput").files;
+  const src = document.getElementById("src").value;
+  const tgt = document.getElementById("tgt").value;
+  const mode = document.getElementById("mode").value;
+  const status = document.getElementById("status");
+  const results = document.getElementById("results");
+  if (!files.length) { alert("파일을 하나 이상 선택해주세요."); return; }
+  status.textContent = "처리 중...";
+  results.innerHTML = "";
+  const form = new FormData();
+  for (const f of files) form.append("files", f);
+  form.append("source_lang", src);
+  form.append("target_lang", tgt);
+  form.append("mode", mode);
+  try {
+    const res = await fetch("/process_files", { method: "POST", body: form });
+    const data = await res.json();
+    if (!res.ok) { status.textContent = "오류: " + (data.detail || "처리 실패"); return; }
+    status.textContent = `완료: ${data.count}개 파일 처리`;
+    results.innerHTML = data.results.map(renderJob).join("");
+  } catch (e) {
+    status.textContent = "오류: " + e.message;
+  }
+}
+async function uploadYoutube() {
+  const url = document.getElementById("youtubeUrl").value;
+  const src = document.getElementById("src").value;
+  const tgt = document.getElementById("tgt").value;
+  const mode = document.getElementById("mode").value;
+  const status = document.getElementById("status");
+  const results = document.getElementById("results");
+  if (!url) { alert("유튜브 URL을 입력해주세요."); return; }
+  status.textContent = "처리 중...";
+  results.innerHTML = "";
+  const form = new FormData();
+  form.append("youtube_url", url);
+  form.append("source_lang", src);
+  form.append("target_lang", tgt);
+  form.append("mode", mode);
+  try {
+    const res = await fetch("/process_youtube", { method: "POST", body: form });
+    const data = await res.json();
+    if (!res.ok) { status.textContent = "오류: " + (data.detail || "처리 실패"); return; }
+    status.textContent = "완료";
+    results.innerHTML = renderJob(data.result);
+  } catch (e) {
+    status.textContent = "오류: " + e.message;
+  }
+}
+</script>
+</body>
+</html>
